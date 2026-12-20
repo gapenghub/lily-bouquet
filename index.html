@@ -94,7 +94,7 @@ function P(st, p, c, size, grp, jit = 0.07) {
 // ---------- wrap paper ----------
 const BY = -0.56;                                    // ribbon / binding height
 // rounded, balloon-like profile: swells quickly above the ribbon, fullest near the top, curving back in slightly at the lip
-const Rw = y => { const t = clamp((y - BY) / 1.1, 0, 1.25); return 0.12 + 0.66 * Math.pow(Math.sin(Math.PI * .56 * t), 0.72); };
+const Rw = y => { const t = clamp((y - BY) / 1.25, 0, 1.25); return 0.12 + 0.6 * Math.pow(Math.sin(Math.PI * .52 * t), 0.86); };
 const KRAFT = [190, 156, 124];
 // One kraft sheet (plus one tissue sheet inside it) wraps around the lilies.
 // Each sheet has two halves that start flat behind the bouquet and curl round to the front;
@@ -103,34 +103,52 @@ const SMAX_A = Math.PI + 0.75, SMAX_B = Math.PI - 0.6;
 // below the ribbon the paper swells into a soft rounded bulb, then tucks back in at the bottom
 const baseR = y => y >= BY ? Rw(y) : 0.12 + 0.13 * Math.pow(Math.sin(Math.PI * .82 * clamp((BY - y) / 0.8, 0, 1)), 0.8);
 // irregular top edge: high at the back, dipping at the front, with soft points like real wrapping paper
-const sheetTop = th => .04 + .78 * Math.pow((1 - Math.cos(th)) / 2, .85) + .055 * Math.sin(th * 3 + .7) + .04 * Math.sin(th * 7 + 2) + .03 * Math.abs(Math.sin(th * 5 + .4));
+const sheetTop = th => .1 + .78 * Math.pow((1 - Math.cos(th)) / 2, .85) + .055 * Math.sin(th * 3 + .7) + .04 * Math.sin(th * 7 + 2) + .03 * Math.abs(Math.sin(th * 5 + .4));
 // paper folds: tight gathered pleats near the ribbon, broad soft waves near the top
 function fold(y, th) {
   if (y < BY) { const v = clamp((BY - y) / .8, 0, 1); return .1 * (Math.abs(Math.sin(th * 6 + .9)) - .5) * (1 - .4 * v); }
   const v = clamp((y - BY) / 1.3, 0, 1);
   return .07 * Math.sin(th * 5 + 1.3 + v * 1.6) * (.35 + .65 * v) + .075 * (Math.abs(Math.sin(th * 8 + .4)) - .5) * Math.pow(1 - v, 1.4);
 }
-function frontR(y, th) { return baseR(y) * 1.06 * (1 + fold(y, th)); }
+// Layered wrap, like a florist's bouquet: crumpled tissue inside, then kraft, a dusty-rose sheet,
+// and an outer kraft sheet that carries the name. Each layer flares open at the top; the front sits low.
+const LAYERS = [
+  { m: .95, lift: .2, back: .08, ph: .8, fl: .12, col: [228, 210, 186], yMin: BY + .1 },   // crumpled tissue
+  { m: 1.0, lift: .13, back: .34, ph: 2.1, fl: .3, col: [192, 158, 126], yMin: BY + .02 }, // kraft
+  { m: 1.04, lift: .05, back: .24, ph: 3.4, fl: .34, col: [198, 150, 146], yMin: BY + .02 }, // dusty rose
+  { m: 1.08, lift: -.06, back: .06, ph: 0, fl: .3, col: KRAFT, yMin: -1.4 },               // outer kraft, name side
+];
+const layerTop = (L, th) => sheetTop(th) + L.lift + L.back * Math.pow((1 - Math.cos(th)) / 2, 1.3) + .05 * Math.sin(th * 4 + L.ph);
+function layerR(L, y, th) {
+  let r = baseR(y) * L.m * (1 + fold(y, th + L.ph * .3));
+  if (L === LAYERS[0] && y > BY) r += .025 * Math.sin(th * 17 + y * 20) * Math.sin(y * 13 + th * 3);   // crumple
+  if (y > BY) {
+    const top = layerTop(L, th), k = clamp((y - (top - .32)) / .32, 0, 1);
+    const front = Math.pow(Math.max(0, Math.cos(th)), 2);
+    r += L.fl * Math.pow(k, 1.6) * (1 - .6 * front);                // fans open towards the top edge
+  }
+  return r;
+}
+function frontR(y, th) { return layerR(LAYERS[3], y, th); }
 const SH = { y: [], r: [], s: [], side: [], id: [], col: [], sz: [] };
-function buildSheet(id, lift, yMin, col) {
-  const ds = 0.0145 * Q;
+function buildSheet(id) {
+  const L = LAYERS[id], ds = 0.0145 * Q;
   for (const side of [1, -1]) {
     const smax = side > 0 ? SMAX_A : SMAX_B;
-    const mult = id ? (side > 0 ? 1.06 : 1.03) : .965;
-    for (let y = yMin; y < 1.0; y += ds) {
-      const r0 = baseR(y) * mult, n = Math.ceil(smax * r0 / ds);
+    const sm = side > 0 ? 1 : .975;                // the left half tucks under the right one
+    for (let y = L.yMin; y < 1.8; y += ds) {
+      const r0 = baseR(y) * L.m * sm, n = Math.ceil(smax * (r0 + .1) / ds);
       for (let i = 0; i <= n; i++) {
         const sp = i / n * smax, th = side > 0 ? Math.PI - sp : -(Math.PI - sp);
-        const top = sheetTop(th) + lift;
+        const top = layerTop(L, th);
         if (y > top) continue;
         if (y < -1.36 + .04 * Math.abs(Math.sin(th * 4))) continue;
-        let r = r0 * (1 + fold(y, th + (id ? 0 : .25)));
-        if (y > top - .14) r += Math.pow((y - (top - .14)) / .14, 1.6) * .1;   // soft lip curling outward
-        const dF = fold(y, th + .03) - fold(y, th - .03);                     // light falls across each crease
-        const crease = clamp(1 - dF * 7 * side, .68, 1.28);
-        const shade = ((id ? .62 : .84) + (id ? .38 : .16) * (1 + Math.cos(th)) / 2) * crease * (side > 0 ? 1 : .93) * (.88 + .12 * clamp(y + .6, 0, 1));
-        const k = 1 + (R() - .5) * .1;
-        const c = mul(col, shade * k);
+        const r = layerR(L, y, th) * sm;
+        const dF = fold(y, th + L.ph * .3 + .03) - fold(y, th + L.ph * .3 - .03);   // light across each crease
+        const crease = clamp(1 - dF * 7 * side, .7, 1.25);
+        const edge = y > top - .025 ? 1.12 : 1;                                    // light catches the paper edge
+        const shade = (.64 + .36 * (1 + Math.cos(th)) / 2) * crease * edge * (side > 0 ? 1 : .94) * (.88 + .12 * clamp(y + .6, 0, 1)) * (id === 3 ? 1 : .95);
+        const c = mul(L.col, shade * (1 + (R() - .5) * .08));
         SH.y.push(y + rr(-.002, .002)); SH.r.push(r); SH.s.push(sp); SH.side.push(side); SH.id.push(id);
         SH.col.push((255 << 24) | (clamp(c[2], 0, 255) << 16) | (clamp(c[1], 0, 255) << 8) | clamp(c[0], 0, 255));
         SH.sz.push(y < BY ? .026 : .023);
@@ -139,8 +157,7 @@ function buildSheet(id, lift, yMin, col) {
   }
 }
 function buildWrap() {
-  buildSheet(0, .1, BY + .1, [214, 190, 166]);   // inner paper
-  buildSheet(1, 0, -1.4, KRAFT);                 // kraft
+  LAYERS.forEach((L, id) => buildSheet(id));
   for (const k in SH) SH[k] = k === 'col' ? Uint32Array.from(SH[k]) : Float32Array.from(SH[k]);
 }
 
@@ -532,7 +549,7 @@ const easeIO = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 function drawSheets(now) {
   if (now < SHEET_IN) return;
   const drop = now < SHEET_IN + .15 ? (1 - ease((now - SHEET_IN) / .15)) * 3.2 : 0;
-  const ph = [easeIO(clamp((now - WRAP[0][0]) / (WRAP[0][1] - WRAP[0][0]), 0, 1)), easeIO(clamp((now - WRAP[1][0]) / (WRAP[1][1] - WRAP[1][0]), 0, 1))];
+  const ph = WRAP.map(([a, b]) => easeIO(clamp((now - a) / (b - a), 0, 1)));
   const n = SH.y.length;
   for (let i = 0; i < n; i++) {
     const side = SH.side[i], sp = SH.s[i], r = SH.r[i];
@@ -608,7 +625,7 @@ const SHEET_IN = 0.04;
 TL = 0.12;                       // lilies start dropping while the sheet settles behind them
 buildFlowers();
 const FL_END = TL + DUR - .04;
-const WRAP = [[.15, FL_END - .06], [.2, FL_END]];   // tissue, then kraft, curl round as the lilies land
+const WRAP = [0, 1, 2, 3].map(i => [.12 + i * .06, FL_END - .12 + i * .04]);   // layers curl round one after another as the lilies land
 TL = FL_END - .05;
 buildRibbon();
 const TEXT_AT = TL + DUR - .08;
